@@ -1,0 +1,7 @@
+[build]
+  # Publica só os arquivos do site; o servidor em netlify/server é empacotado à parte.
+  command = "rm -rf dist && mkdir dist && cp -r index.html css js dist/"
+  publish = "dist"
+
+[build.environment]
+  NODE_VERSION = "24"

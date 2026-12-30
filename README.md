@@ -137,7 +137,8 @@ O site é um único processo Node.js sem dependências e já está pronto para q
 | **Render** (recomendado) | Web service com WebSocket, HTTPS e domínio `*.onrender.com`; 750 h/mês | Dorme após 15 min sem tráfego de entrada; acorda em ~1 min (salas em memória se perdem) | Não |
 | **Railway** | US$ 5/mês de uso (dá ~1 mês de um serviço pequeno), HTTPS e domínio `*.up.railway.app` | Dorme após 5–10 min sem tráfego de saída; quando o crédito acaba, o serviço para até o próximo ciclo | Não |
 | **Cloudflare Tunnel** (temporário) | Link público HTTPS na hora, direto do seu PC, sem conta | Só funciona enquanto o PC e o processo estiverem ligados | Não |
-| **GitHub Pages / Netlify / Cloudflare Pages** (estático) | Hospedagem estática gratuita e sempre no ar | **Não roda WebSocket**: só Local e CPU funcionam; o Online fica indisponível | Não |
+| **Netlify** | Site na CDN, servidor das salas (`netlify/server/index.mjs`) e contas no Netlify Database | O servidor dorme sem uso; configurado em `netlify.toml` | — |
+| **GitHub Pages / Cloudflare Pages** (estático) | Hospedagem estática gratuita e sempre no ar | **Não roda WebSocket**: só Local e CPU funcionam; o Online fica indisponível | Não |
 
 ### Render — passo a passo
 
