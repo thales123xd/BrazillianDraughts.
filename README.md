@@ -1,238 +1,151 @@
-# Damas Brasil — Damas Brasileiras Online
+# Damas Brasil — site de damas brasileiras online
 
-Site completo de **damas brasileiras (64 casas)** com regras oficiais, captura obrigatória e Lei da Maioria. Feito em **HTML, CSS e JavaScript puros** (sem frameworks e sem dependências npm), com:
+Site completo (e instalável como PWA) para jogar **damas brasileiras de 64 casas** com as regras oficiais: captura obrigatória, Lei da Maioria, dama voadora, coroação e vitória por bloqueio/peças. Roda em qualquer navegador, no PC ou no celular, sem instalar nada — e pode ser instalado como aplicativo para jogar offline.
 
-- **2 jogadores no mesmo dispositivo** (partida local)
-- **Contra a CPU** em 5 níveis (Fácil, Médio, Difícil, Mestre e Treinador) e escolha de cor
-- **Online por link de convite** (salas com código de 5 caracteres, relógio autoritativo no servidor, reconexão, proposta de empate, revanche com troca de cores e vitória por desconexão)
-- **Calculadora de lances pós-partida** (local, CPU e online): avalia cada lance e o classifica como **Genial**, **Brilhante**, **Impreciso**, **Fracasso** ou **Boa**, com resumo e melhor jogada alternativa
-- **Modo Treinador**: joga contra a CPU e mostra ao vivo a classificação de cada lance seu, como um treinador
-- **Contas de jogador** com apelido e senha, salvas pelo `server.js` (senhas com hash scrypt + sal), para mostrar o apelido nas partidas online e no PGN
-- Relógio (5, 10, 15, 30 min ou sem limite), sons, animações, destaques de captura, desfazer, histórico de lances e **download da partida em PGN/PDN**
+O projeto não tem dependências npm de runtime: basta **Node.js 18+** para rodar o servidor HTTP + WebSocket (`server.js`).
 
----
+## Funcionalidades
 
-## Como rodar
+### Jogo
+- Motor oficial de damas brasileiras de 64 casas (`js/engine.js`), com validação de lances, capturas em cadeia, Lei da Maioria, dama voadora, coroação, empates e PGN/PDN (GameType 26).
+- **Local** no mesmo aparelho, com desfazer e relógio.
+- **Contra a CPU** em cinco níveis: Fácil, Médio, Difícil, Mestre e **Treinador** (avalia cada lance seu, com dicas e classificação dos erros).
+- **Online em tempo real** por WebSocket: sala por link/código, partida ranqueada com ELO (matchmaking), desafios entre amigos e torneios do clube.
+- Tempos de jogo: 1, 3, 5, 10, 15, 30 minutos ou sem limite.
+- Aparência do tabuleiro: 4 temas (Clássico, Madeira, Oceano, Contraste) e coordenadas opcionais.
+- Análise pós-partida (calculadora de lances, classificação de lances) e sons.
 
-Requisitos: **Node.js 18 ou superior** (sem `npm install`, o projeto não usa dependências).
+### Novidades do site
+- **PWA / offline**: `manifest.webmanifest`, service worker (`sw.js`), página `offline.html`, ícones em `icons/` e botão **Instalar**. O jogo local, a CPU, as lições e o progresso funcionam sem internet; o online volta quando a conexão retorna.
+- **Academia de Lições (Aprender)**: 6 lições interativas com 12 passos no tabuleiro (captura obrigatória, Lei da Maioria, dama voadora, coroação, cadeias de captura e finais), com dica, ver solução, avanço salvo no navegador e correção imediata.
+- **Lobby público**: salas marcadas como públicas aparecem na página inicial para qualquer jogador entrar (aguardando adversário) ou assistir (em andamento). É possível criar sala privada desmarcando a opção.
+- **Espectadores**: assista a qualquer sala pública em tempo real, com relógio, lances, status e contagem de quem está assistindo. Espectadores não jogam nem propõem empate.
+- **Chat da sala**: jogadores e espectadores conversam durante a partida (até 60 mensagens guardadas na sala, limite de 240 caracteres e intervalo mínimo entre mensagens).
+- **Desempenho local**: estatísticas de partidas (vitórias/derrotas/empates, aproveitamento, online, CPU, por nível), histórico das últimas partidas, ofensiva (dias seguidos), missões diárias e conquistas locais — tudo no `localStorage`, sem precisar de conta. Dá para zerar o progresso local.
+- **Atalhos do app**: o manifest inclui atalhos para `?acao=cpu`, `?acao=tatica` e `?acao=aprender` (também `?acao=local`).
+
+### Clube e contas
+- Conta por **apelido + senha** (sem login social; senha com hash scrypt + sal e sessão por token Bearer).
+- Ranking e temporadas, perfil público com histórico, conquistas, honras e títulos, amigos (pedidos/aceite/remoção), desafios online e torneios.
+- **Academia Tática**: Tática do Dia (3 desafios), Rush Tático de 3 minutos e ranking de treino.
+- Persistência em um único JSON (`data/accounts.json` por padrão), com backup e gravação atômica.
+
+## Rodar localmente
+
+Requisitos: Node.js 18 ou superior. Não há `npm install` necessário (o `package-lock.json` existe só para metadados).
 
 ```bash
-npm start
-# servidor em http://localhost:3000
+npm start            # inicia em http://localhost:3000
+npm test             # roda a suíte de testes (node --test tests/)
 ```
 
-Ou diretamente:
-
-```bash
-node server.js
-```
-
-Para os testes automatizados (motor de regras, IA e servidor online):
-
-```bash
-npm test
-# 42 testes
-```
-
-### Jogar sem o servidor
-
-Abrindo `index.html` direto no navegador (ou hospedando só os arquivos estáticos), os modos **Local** e **Contra a CPU** funcionam normalmente. O modo **Online** precisa do `server.js` (HTTP + WebSocket na mesma porta), pois é ele que controla salas, lances e relógios.
-
-### Variáveis de ambiente do servidor
+Variáveis de ambiente do servidor:
 
 | Variável | Padrão | Descrição |
 | --- | --- | --- |
-| `PORT` | `3000` | Porta HTTP/WebSocket |
+| `PORT` (ou `SERVER_PORT`) | `3000` | Porta HTTP/WebSocket (aceita também `SERVER_PORT`, usado por Bot-Hosting/HidenCloud) |
 | `HOST` | `0.0.0.0` | Interface de escuta |
-| `CLAIM_MS` | `8000` | Tempo (ms) de desconexão até o adversário poder encerrar a partida por abandono |
-| `MIN_TIME_CONTROL` | `60` | Tempo mínimo aceito (segundos) para o relógio de uma sala |
-| `ACCOUNTS_FILE` | `data/accounts.json` | Arquivo JSON onde ficam contas e sessões (senhas com hash scrypt + sal) |
+| `ACCOUNTS_FILE` | `data/accounts.json` | Arquivo JSON de contas, clube, ELO, torneios e sessões |
+| `MIN_TIME_CONTROL` | `60` | Tempo mínimo (s) aceito em salas online |
+| `CLAIM_MS` | `8000` | Espera (ms) para encerrar partida por desconexão do adversário |
 
----
+### Contas no SSD / outra pasta
 
-## Regras implementadas
-
-- Tabuleiro 8×8, 12 peças por lado em casas escuras; **as brancas começam**.
-- Peças (homens) andam uma casa na diagonal **para frente** e **capturam para frente e para trás**.
-- **Captura obrigatória**: havendo captura, ela deve ser feita.
-- **Lei da Maioria**: entre todas as capturas possíveis, é obrigatório escolher uma que capture o **maior número de peças**. Homens e damas valem igualmente para a contagem.
-- Capturas múltiplas são feitas em sequência, e a peça deve completar todos os saltos da sequência escolhida.
-- **Dama (dama voadora)**: ao parar na última fileira (coroação), a peça vira dama e passa a deslizar qualquer número de casas na diagonal, capturando a distância com aterrissagem em qualquer casa livre após a peça capturada. Um homem que apenas **atravessa** a fileira de coroação durante uma captura múltipla **não** é promovido.
-- **Fim de jogo**: vence quem capturar todas as peças adversárias ou deixar o adversário sem lances legais; também há vitória por **tempo esgotado**, **desistência** e **abandono online**.
-- **Empates**:
-  - Três repetições da mesma posição;
-  - 20 lances de cada lado só com damas, sem captura nem movimento de homem;
-  - Finais regulamentares: dama contra dama (após 2 lances de cada lado); 2 damas contra 1 dama; 2 damas contra 2 damas; 2 damas contra dama + homem; dama + homem contra 1 dama; dama + homem contra dama + homem; e dama sozinha na diagonal longa contra 3 damas, 2 damas + homem ou dama + 2 homens (após 5 lances de cada lado);
-  - Acordo mútuo (online).
-
-A validação das regras fica em `js/engine.js`, usado igualmente pelo navegador, pelo Web Worker da CPU e pelo servidor.
-
----
-
-## Modos de jogo
-
-### Partida local
-Dois jogadores alternam lances no mesmo tabuleiro. O relógio corre para o lado da vez. A opção **Desistir** pergunta qual lado abandona.
-
-### Contra a CPU
-- **Fácil**: joga rápido, com imprecisão proposital.
-- **Médio**: busca mais profunda (limite de ~0,65 s).
-- **Difícil**: busca mais profunda e estável (limite de ~1,5 s).
-- **Mestre**: CPU mais forte, com busca profunda (limite de ~2,2 s).
-- **Treinador**: joga em nível forte e, após cada lance seu, mostra ao vivo a classificação (Genial, Brilhante, Impreciso, Fracasso ou Boa), com a melhor alternativa quando houve erro.
-
-A IA roda em um **Web Worker** (`js/ai-worker.js`) quando a página é servida por HTTP, mantendo a interface fluida; se o Worker não estiver disponível, a mesma busca roda na thread principal. Você pode escolher jogar de Brancas (começa) ou Pretas (a CPU abre). **Desfazer** volta ao estado anterior ao seu último lance (desfazendo também a resposta da CPU).
-
-### Calculadora de lances (pós-partida)
-
-Ao terminar **qualquer partida** (local, contra a CPU ou online), o app inicia automaticamente a análise de todos os lances em segundo plano. O botão **Analisar lances** (no painel de ações e no modal de resultado) abre o resumo com:
-
-- contagem de lances **Genial**, **Brilhante**, **Impreciso**, **Fracasso** e **Boa**;
-- lista de todos os lances com a classificação, a perda estimada de vantagem e a melhor jogada da IA quando o lance não foi o melhor;
-- possibilidade de recalcular a análise.
-
-Como funciona (`js/analysis.js`): para cada posição antes do lance, a IA (`js/ai.js`, `evaluateAllMoves`) avalia **todos os lances legais** com a mesma profundidade e compara o lance jogado com o melhor. A diferença de avaliação (em centipeões, com pedra = 100) define a nota: perda de pelo menos uma pedra é **Fracasso**; perda relevante menor que isso é **Impreciso**; jogadas dentro da melhor linha recebem **Boa**; um lance claramente superior às alternativas vira **Brilhante**; e **Genial** exige vantagem muito clara sobre a segunda melhor opção com sacrifício ou vitória forçada. A análise é uma heurística de busca (não usa tabelas de finais), então em posições muito complexas a nota pode variar com a profundidade.
-
-### Online por link
-1. Escolha o tempo e clique em **Criar sala e convidar**.
-2. Compartilhe o link (`http://seu-endereco/?sala=CODIGO`) ou o código de 5 caracteres.
-3. Quem entrar pelo link ou digitar o código nasce com as **pretas**; quem criou joga de **brancas**.
-4. Durante a partida: **Propor empate** (o adversário aceita ou recusa), **Desistir**, **Sair da sala** (pede confirmação) e **Baixar PGN**.
-5. Se um jogador cair, o outro vê o aviso e o botão de encerrar por desconexão é liberado após 8 s. Recarregar a página **reconecta automaticamente** à mesma sala (token guardado em `sessionStorage`).
-6. Ao final, **Pedir revanche** reinicia a partida com as cores trocadas.
-
-O servidor é a autoridade sobre lances, relógios, empates e resultado: ele valida cada lance com o mesmo motor de regras e transmite o estado oficial aos dois clientes.
-
-### Contas de jogador (apelido + senha)
-
-As contas são criadas e guardadas pelo próprio `server.js`, sem serviço externo e sem dependências:
-
-- No topo da página, **Entrar** abre a janela de conta com as abas **Entrar** e **Criar conta**. Basta escolher um apelido (3 a 16 caracteres: letras, números, `_` ou `-`, sem espaços) e uma senha (4 a 72 caracteres).
-- As contas ficam em `data/accounts.json` (fora do Git, veja `.gitignore`). A senha nunca é gravada em texto puro: o servidor guarda um **hash scrypt** com **sal aleatório** por conta.
-- A sessão é um token aleatório guardado no `localStorage` do navegador; ao recarregar a página, o app confirma a sessão em `GET /api/me`.
-- Com a conta logada, o **apelido** aparece para o adversário (barra de jogadores, mensagens de status, modal de resultado e cabeçalhos PGN/PDN), inclusive depois da revanche com troca de cores. Quem entra como visitante continua jogando normalmente e aparece como “Você”/“Adversário” para o outro lado.
-- Se o apelido logado abrir a mesma sala em outra aba/aparelho, o servidor reconecta essa pessoa à vaga que ela já ocupa na sala (pelo apelido da conta), evitando duplicar o jogador.
-
-Rotas HTTP (JSON):
-
-| Rota | Corpo | Resposta |
-| --- | --- | --- |
-| `POST /api/register` | `{ "nickname", "password" }` | `{ ok, nickname, token }` (409 se o apelido já existir, sem diferenciar maiúsculas) |
-| `POST /api/login` | `{ "nickname", "password" }` | `{ ok, nickname, token }` (401 se apelido ou senha estiverem errados) |
-| `GET /api/me` | cabeçalho `Authorization: Bearer <token>` | `{ ok, nickname }` (401 se o token não existir) |
-| `POST /api/logout` | `{ "token" }` | `{ ok: true }` (invalida só aquela sessão) |
-
-No WebSocket, os campos `authToken` em `create`/`join` associam a vaga à conta; `names: { w, b }` (apelido ou `null`) vem em `room-created`, `room-state`, `start`, `state` e `presence`.
-
-> Para jogar online com outras pessoas pela internet, publique o projeto em qualquer hospedagem que rode Node.js com suporte a WebSocket (Render, Railway, Fly.io etc.) ou use um túnel — veja **Hospedagem gratuita** abaixo. Atrás de HTTPS, o app usa `wss://` automaticamente e o link de convite usa o domínio atual. As salas ficam em memória: reiniciar o servidor encerra as partidas em andamento.
-
----
-
-## Hospedagem gratuita
-
-O site é um único processo Node.js sem dependências e já está pronto para qualquer PaaS: escuta em `0.0.0.0:$PORT`, expõe `GET /health` e encerra com `SIGTERM`. O arquivo `render.yaml` incluído configura tudo automaticamente.
-
-| Opção | O que dá de graça | Pegadinha | Precisa de cartão? |
-| --- | --- | --- | --- |
-| **Render** (recomendado) | Web service com WebSocket, HTTPS e domínio `*.onrender.com`; 750 h/mês | Dorme após 15 min sem tráfego de entrada; acorda em ~1 min (salas em memória se perdem) | Não |
-| **Railway** | US$ 5/mês de uso (dá ~1 mês de um serviço pequeno), HTTPS e domínio `*.up.railway.app` | Dorme após 5–10 min sem tráfego de saída; quando o crédito acaba, o serviço para até o próximo ciclo | Não |
-| **Cloudflare Tunnel** (temporário) | Link público HTTPS na hora, direto do seu PC, sem conta | Só funciona enquanto o PC e o processo estiverem ligados | Não |
-| **GitHub Pages / Netlify / Cloudflare Pages** (estático) | Hospedagem estática gratuita e sempre no ar | **Não roda WebSocket**: só Local e CPU funcionam; o Online fica indisponível | Não |
-
-### Render — passo a passo
-
-1. Crie uma conta em <https://render.com> (pode entrar com GitHub) e um repositório no GitHub com o conteúdo desta pasta.
-2. No painel do Render: **New → Blueprint** e selecione o repositório. O Render lê o `render.yaml` e cria o serviço `damas-brasil` no plano **free**.
-   - Alternativa sem Blueprint: **New → Web Service**, runtime Node, build `npm install --omit=dev`, start `npm start`, health check `/health`.
-3. Aguarde o deploy e use a URL gerada (ex.: `https://damas-brasil.onrender.com`). É essa URL que vai no link de convite.
-
-> **Atenção às contas no Render (plano free):** o disco do Render free é efêmero — `data/accounts.json` sobrevive a reinícios comuns do processo, mas **é apagado quando o serviço dorme (15 min sem tráfego), é reimplantado ou recriado**. Para guardar contas de forma permanente em produção, monte um **Persistent Disk** no Render (pago, ex.: plano Starter) apontando para `/opt/render/project/src/data` ou aponte `ACCOUNTS_FILE` para um volume persistente. Alternativamente, troque o armazenamento em `loadAccounts`/`saveAccounts` por um banco (SQLite, Postgres etc.).
-
-Sem Git instalado na máquina: instale com `winget install --id Git.Git -e`, ou envie os arquivos pelo botão **Add file → Upload files** do GitHub. O GitHub não aceita upload de pastas vazias; envie a pasta `js/`, `css/` e os arquivos da raiz.
-
-### Railway — passo a passo
-
-1. Crie uma conta em <https://railway.com> e instale a CLI: `npm i -g @railway/cli`.
-2. Na pasta do projeto: `railway login`, `railway init` e `railway up`. O Railway detecta o `package.json` e usa `npm start` (não precisa de Git).
-3. Gere o domínio público em **Settings → Networking → Generate Domain**.
-
-### Cloudflare Tunnel — link público imediato (sem conta)
-
-Com o servidor local rodando (`npm start`), em outro terminal:
+Aponte o servidor para o arquivo de contas onde quiser (inclusive num SSD), por variável de ambiente ou argumento:
 
 ```bash
-winget install --id Cloudflare.cloudflared -e
-cloudflared tunnel --url http://localhost:3000
+ACCOUNTS_FILE="D:\DamasBrasil\accounts.json" npm start
+node server.js --accounts-file "D:\DamasBrasil\accounts.json"
 ```
 
-O `cloudflared` mostra uma URL `https://algo.trycloudflare.com` — compartilhe o link `https://algo.trycloudflare.com/?sala=CODIGO`. Funciona enquanto o PC estiver ligado; cada execução gera uma URL nova.
+O servidor cria a pasta se não existir e mantém backups ao lado do arquivo. Assim, contas, ELO e clube sobrevivem a atualizações do site.
 
-> Todas as opções acima falam WebSocket nativamente na mesma porta HTTPS do site, então o modo Online funciona sem configuração extra.
+## PWA e modo offline
 
----
+- Sirva o site por **HTTPS** (ou `localhost`) para o service worker ser registrado; em `http://` fora de localhost o jogo funciona, mas sem cache offline.
+- O service worker guarda os arquivos do jogo em cache (`damas-brasil-v3.0.0`) e nunca intercepta `/api/*`, `/health` ou `/ws`.
+- Para atualizar o cache após mudar arquivos do jogo, incremente `VERSION` em `sw.js` (e os `?v=` no `index.html`).
+- No celular/desktop, use o botão **Instalar** ou “Adicionar à tela inicial”.
 
-## PGN / PDN
+## Protocolo WebSocket (`/ws`)
 
-O botão **Baixar PGN** (disponível no painel de ações e no modal de fim de partida) gera um arquivo `.pgn` no formato PDN (Portable Draughts Notation), por exemplo:
+Mensagens JSON. Além das mensagens de partida já existentes (`create`, `join`, `move`, `resign`, `offer-draw`, `draw-response`, `rematch`, `claim`, `leave`, `auth`, `queue-join`/`queue-leave`, `challenge-*`), o servidor aceita:
 
-```pgn
-[Event "Damas Brasil — Partida local"]
-[Site "Damas Brasil"]
-[Date "2026.12.28"]
-[Round "-"]
-[White "Brancas"]
-[Black "Pretas"]
-[Result "1-0"]
-[GameType "26,W,8,8,A0,0"]
-[Variant "Damas Brasileiras"]
-[Rule "Captura obrigatoria; Lei da Maioria; dama voadora"]
-[TimeControl "600+0"]
-[Termination "Brancas vencem: Desistência"]
+| Cliente → servidor | Resposta / efeito |
+| --- | --- |
+| `{ "type": "lobby" }` | `{ "type": "lobby", "rooms": [...] }` com salas públicas abertas (`code`, `status`, `timeControl`, `host`, `guest`, `rated`, `spectators`, `connected`) |
+| `{ "type": "spectate", "code": "ABC12" }` | `{ "type": "spectating", ..., "state", "clocks", "names", "chat", "spectators" }`; depois recebe `state`/`presence`/`start` com `spectating: true` e o chat |
+| `{ "type": "chat", "text": "..." }` | `{ "type": "chat", "from", "color", "spectator", "text", "at" }` para jogadores e espectadores da sala |
+| `{ "type": "create", "timeControl": 300, "public": true }` | `room-created` traz `public`; `public: false` esconde a sala do lobby |
+| `{ "type": "leave" }` | Sai da sala ou deixa de assistir; espectadores recebem `sem-sala` se a sala for encerrada |
 
-1. c3-b4 b6-a5 2. b4-c5 d6xb4 3. a3xc5 1-0
+Espectadores contam como presença para a limpeza de salas (uma partida assistida não é descartada) e recebem `presence` com a contagem `spectators`.
+
+## Hospedagem
+
+O servidor é um único processo Node sem dependências. Opções prontas no repositório:
+
+- **VPS / Oracle Cloud Always Free**: `deploy/install-ubuntu.sh` instala Node, cria o serviço systemd e configura Caddy com HTTPS automático. Também estão em `deploy/` o `damas-brasil.service` e o `Caddyfile`.
+- **Docker / Fly.io**: `Dockerfile`, `docker-compose.yml` e `fly.toml`. Use um volume persistente em `/data` (o compose e o fly já configuram `ACCOUNTS_FILE=/data/accounts.json`).
+- **Render**: `render.yaml` (lembre-se de anexar disco persistente; o disco free é efêmero).
+- Para jogar com amigos na mesma rede local, rode `npm start` e acesse `http://SEU-IP:3000`; para fora da rede, use um host acima ou redirecionamento/VPN (HTTPS é recomendado para o PWA e obrigatório para clipboard em alguns navegadores).
+
+As contas e o clube ficam no arquivo JSON apontado por `ACCOUNTS_FILE`. Em hospedagens com disco efêmero, monte um volume persistente para não perder os dados em reinícios/deploys.
+
+### Oracle Cloud Always Free (passo a passo)
+
+1. Crie uma conta em `cloud.oracle.com` (Always Free). Crie uma instância **VM.Standard.A1.Flex** (ou **VM.Standard.E2.1.Micro**) com **Ubuntu 22.04/24.04**; baixe ou cadastre uma chave SSH pública.
+2. Na VCN da instância, abra em **Security List → Ingress Rules**: TCP `80` e TCP `443` para `0.0.0.0/0` (a porta 22 já vem aberta para SSH).
+3. Do Windows (ou Linux), com o repositório atualizado, rode:
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File deploy\deploy-oracle.ps1 -Ip SEU_IP_PUBLICO
+   # ou com domínio próprio:
+   powershell -ExecutionPolicy Bypass -File deploy\deploy-oracle.ps1 -Ip SEU_IP_PUBLICO -Domain damas.seudominio.com
+   ```
+   O script envia os arquivos versionados por `scp` e executa `deploy/install-ubuntu.sh`: instala Node 22, copia o site para `/opt/damas-brasil`, guarda contas em `/var/lib/damas-brasil/accounts.json`, cria o serviço systemd `damas-brasil`, instala o Caddy (HTTPS automático) e libera 80/443 no firewall da VM (iptables/ufw/firewalld).
+4. Sem domínio próprio, o endereço é `https://SEU_IP_PUBLICO.sslip.io` (HTTPS válido). Teste com `curl https://SEU_IP_PUBLICO.sslip.io/health`.
+5. Para atualizar depois: rode o mesmo `deploy-oracle.ps1` novamente (os dados em `/var/lib/damas-brasil` são preservados).
+
+Observação: a Oracle pode recolher instâncias Always Free consideradas ociosas (política de 7 dias com uso baixo de CPU/rede/memória). Se quiser reduzir esse risco, mantenha algum tráfego/uso leve na VM ou use a instância para outros serviços pequenos. Em contas Always Free, o tráfego de saída tem 10 TB/mês.
+
+## Estrutura
+
 ```
-
-Lances de captura usam `x` e incluem todas as casas de pouso (ex.: `h8xd4xa7`), o que torna cada lance inequívoco; a coroação é implícita quando um homem termina o lance na última fileira (ex.: `g7-h8`).
-
----
-
-## Estrutura do projeto
-
-```
-damas-brasileiras/
-├── index.html          # marcação da página (home, jogo, modais)
-├── css/styles.css      # estilo responsivo (tema escuro + dourado)
+├── index.html              # interface completa (jogo, aprender, tática, clube, regras, progresso)
+├── server.js               # servidor HTTP estático + API REST de contas/clube + WebSocket (sem dependências)
+├── css/styles.css          # estilos
 ├── js/
-│   ├── engine.js       # regras oficiais (UMD: navegador, Worker e Node)
-│   ├── ai.js           # avaliação + busca alfa-beta, níveis da CPU e avaliação de todos os lances (UMD)
-│   ├── ai-worker.js    # Web Worker que executa a IA
-│   ├── analysis.js     # calculadora de lances: classificação pós-partida e modo Treinador (UMD)
-│   ├── audio.js        # efeitos sonoros via Web Audio API (sem arquivos externos)
-│   └── app.js          # interface: tabuleiro, relógios, CPU, online, análise, modais, PGN
-├── server.js           # servidor HTTP estático + API de contas + WebSocket (salas), sem dependências
-├── data/               # criada em tempo de execução; guarda accounts.json (fora do Git)
-├── tests/
-│   ├── engine.test.js   # regras, promoção, maioria, empates, PDN
-│   ├── ai.test.js       # IA devolve lances legais e respeita limites de tempo
-│   ├── analysis.test.js # calculadora de lances, classificações, PDN e modo assíncrono
-│   └── server.test.js   # salas, lances, empates, desistência, revanche, reconexão, tempo, contas
-└── package.json
+│   ├── engine.js           # regras oficiais de damas brasileiras (64 casas)
+│   ├── ai.js               # IA (5 níveis) e worker (ai-worker.js)
+│   ├── analysis.js         # análise de lances/tática
+│   ├── audio.js            # efeitos sonoros
+│   ├── tactics.js          # Academia Tática: Tática do Dia, Rush e estatísticas
+│   ├── lessons.js          # Academia de Lições (Aprender)
+│   ├── progress.js         # desempenho local, missões diárias, conquistas e ofensiva
+│   └── app.js              # interface, PWA, lobby, espectadores, chat
+├── icons/                  # ícones do PWA
+├── manifest.webmanifest    # manifest do PWA
+├── sw.js                   # service worker (cache offline)
+├── offline.html            # página de fallback offline
+├── tests/                  # testes automatizados (node --test)
+├── deploy/                 # script/systemd/Caddy para VPS
+├── Dockerfile, docker-compose.yml, fly.toml, render.yaml
+└── lib/                    # módulos auxiliares do servidor, se houver
 ```
 
-### Protocolo online (resumo)
+## Testes
 
-- Endpoint WebSocket: `/ws` na mesma porta do HTTP.
-- API de contas: `POST /api/register`, `POST /api/login`, `GET /api/me`, `POST /api/logout` (JSON; token em `Authorization: Bearer` ou no corpo do logout).
-- Cliente → servidor: `create`, `join`, `move`, `resign`, `offer-draw`, `draw-response`, `rematch`, `claim`, `leave`, `ping` (com `authToken` opcional em `create`/`join`).
-- Servidor → cliente: `room-created`, `room-state`, `start`, `state`, `presence`, `draw-offer`, `draw-offer-sent`, `draw-declined`, `draw-declined-ack`, `rematch-offer`, `rematch-waiting`, `error`, `left`, `pong`.
-- Endpoint auxiliar `GET /health` para verificação de disponibilidade.
-- Salas expiram após 10 minutos sem jogadores conectados.
+```bash
+npm test
+```
 
----
+Suíte atual: **80 testes** cobrindo motor/IA, Tática, contas/clube/ELO, torneios, WebSocket (salas, reconexão, empate, revanche, lobby público, espectadores, chat), lições, progresso local e PWA/arquivos estáticos.
 
-## Limitações conhecidas
+## Limitações e segurança
 
-- As salas online são mantidas em memória no processo Node (sem banco de dados); reiniciar o servidor perde as partidas em andamento.
-- As contas ficam em um arquivo JSON local (`data/accounts.json`), sem banco de dados. Em hospedagens com disco efêmero (como o plano free do Render), elas se perdem quando o serviço dorme ou é reimplantado — veja a nota em **Hospedagem gratuita**. Não há recuperação de senha por e-mail (basta criar outra conta) nem espectadores.
-- O servidor não implementa TLS nem limite de taxa de requisições por conta própria; para produção, coloque-o atrás de um proxy reverso (HTTPS) e, se necessário, de um limitador.
-- O relógio não tem incremento por lance (tempo fixo por lado).
+- Não há recuperação de senha por e-mail; contas são apelido + senha.
+- O servidor não implementa TLS nem rate limit HTTP próprio: em produção, use HTTPS atrás de um proxy reverso (Caddy/nginx/plataforma) e, se necessário, um limitador.
+- A API usa CORS aberto (`*`) porque a autenticação é por token Bearer, sem cookies; as rotas antigas de login social (`/api/auth/google`, `/api/auth/providers`) respondem `404`.
+- O chat tem limites básicos (240 caracteres, 400 ms entre mensagens, histórico curto por sala) e sanitização de caracteres de controle; não há moderação automática de conteúdo.
+- O modo offline cobre o jogo local, CPU, lições e progresso; partidas online, clube, tática sincronizada e perfil público precisam do servidor.
+- Contas/dados ficam em `ACCOUNTS_FILE`; faça backup desse arquivo (o servidor já mantém cópias em `backups/`).
