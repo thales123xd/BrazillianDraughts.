@@ -1770,7 +1770,8 @@
     const token = app.account.token;
     accountApi('/api/me').then(function (data) {
       if (app.account.token !== token) return;
-      if (!data || !data.ok) { clearAccountLocal(); onAccountChanged(); return; }
+      if (data && data.code === 'nao-autenticado') { clearAccountLocal(); onAccountChanged(); return; }
+      if (!data || !data.ok) return; // falha momentânea: mantém a conta local
       if (data.nickname !== app.account.nickname) { app.account.nickname = data.nickname; saveAccount(); renderAccountUI(); }
     }).catch(function () { /* servidor fora do ar: mantém a conta local */ });
   }
@@ -1894,6 +1895,9 @@
   }
 
   // ------------------------------------------------------------------ online: conexão e sessão
+  // O servidor dorme quando ninguém joga; a primeira conexão pode levar alguns segundos.
+  const SERVER_WAKE_MS = 20000;
+
   function onlineUrl() {
     if (location.protocol === 'file:') return null;
     return (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws';
@@ -1940,10 +1944,10 @@
     const fail = function () {
       if (done) return; done = true;
       on.serverOffline = true;
-      markOnlineStatus('offline', 'Servidor offline — rode "npm start" para jogar online');
+      markOnlineStatus('offline', 'Servidor online indisponível — tente novamente em instantes');
       setOnlineButtons(null);
     };
-    const timer = setTimeout(fail, 3500);
+    const timer = setTimeout(fail, SERVER_WAKE_MS);
     fetch('/health', { cache: 'no-store' }).then(function (r) {
       if (!r.ok) throw new Error('http');
       return r.json();
@@ -1974,7 +1978,7 @@
         settled = true; on.connectPromise = null;
         try { ws.close(); } catch (e) {}
         reject(new Error('timeout'));
-      }, 7000);
+      }, SERVER_WAKE_MS);
       ws.onopen = function () {
         if (settled) return;
         settled = true; clearTimeout(timer); on.connectPromise = null;
@@ -2069,7 +2073,7 @@
     const on = app.online;
     if (on.pending) return;
     Sound.init(); Sound.play('select');
-    if (on.serverOffline) { toast('Servidor online indisponível. Rode "npm start" na pasta do projeto para jogar online.', 'error', 4200); return; }
+    if (on.serverOffline) { toast('Servidor online indisponível. Recarregue a página para tentar de novo.', 'error', 4200); return; }
     on.pending = 'create'; setOnlineButtons({ create: true });
     wsConnect().then(function (ws) {
       ws.send(JSON.stringify({ type: 'create', timeControl: settings.time, authToken: app.account.token || undefined }));
@@ -2077,7 +2081,7 @@
       if (on.pending === 'create') {
         on.pending = null; setOnlineButtons(null);
         on.serverOffline = true;
-        markOnlineStatus('offline', 'Servidor offline — rode "npm start" para jogar online');
+        markOnlineStatus('offline', 'Servidor online indisponível — tente novamente em instantes');
         toast('Não foi possível conectar ao servidor online.', 'error');
       }
     });
@@ -2089,7 +2093,7 @@
     code = String(code || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 5);
     if (code.length !== 5) { toast('Código inválido. Use os 5 caracteres da sala.', 'error'); Sound.play('illegal'); return; }
     Sound.init();
-    if (on.serverOffline) { toast('Servidor online indisponível. Rode "npm start" na pasta do projeto para jogar online.', 'error', 4200); return; }
+    if (on.serverOffline) { toast('Servidor online indisponível. Recarregue a página para tentar de novo.', 'error', 4200); return; }
     let token = null;
     const sess = loadOnlineSession();
     if (sess && sess.code === code && sess.token) token = sess.token;
@@ -2100,7 +2104,7 @@
       if (on.pending === 'join') {
         on.pending = null; setOnlineButtons(null);
         on.serverOffline = true;
-        markOnlineStatus('offline', 'Servidor offline — rode "npm start" para jogar online');
+        markOnlineStatus('offline', 'Servidor online indisponível — tente novamente em instantes');
         toast('Não foi possível conectar ao servidor online.', 'error');
       }
     });

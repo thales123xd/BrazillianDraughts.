@@ -3,6 +3,7 @@
  * - Serve o site estático (HTML/CSS/JS)
  * - Salas online por link, com estado autoritativo das regras e relógio no servidor
  * Uso: node server.js  (porta padrão 3000; defina PORT para alterar)
+ * Na Netlify, netlify/server/index.mjs importa este módulo em vez de executá-lo.
  */
 'use strict';
 
@@ -10,7 +11,9 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const { promisify } = require('util');
 const E = require('./js/engine.js');
+const { createFileStore } = require('./lib/file-store.js');
 
 const PORT = Number(process.env.PORT || 3000);
 const HOST = process.env.HOST || '0.0.0.0';
@@ -20,73 +23,34 @@ const MAX_PAYLOAD = 64 * 1024;
 const DISCONNECT_CLAIM_MS = Math.max(0, Number(process.env.CLAIM_MS || 8000));
 const MIN_TIME_CONTROL = Math.max(1, Number(process.env.MIN_TIME_CONTROL || 60));
 const ROOM_TTL_MS = 10 * 60 * 1000;
+const IDLE_CONN_MS = 2 * 60 * 1000;
 
 // ------------------------------------------------------------------ contas de jogadores
-// Contas ficam salvas em data/accounts.json (ou no caminho de ACCOUNTS_FILE).
+// Onde contas e sessões são guardadas: arquivo JSON com "npm start" (data/accounts.json
+// ou o caminho de ACCOUNTS_FILE), Netlify Database quando publicado na Netlify.
 // Senhas nunca são gravadas em texto puro: scrypt com sal aleatório por conta.
-const ACCOUNTS_FILE = process.env.ACCOUNTS_FILE
-  ? path.resolve(process.env.ACCOUNTS_FILE)
-  : path.join(ROOT, 'data', 'accounts.json');
-const accounts = { users: {}, sessions: {} };
+let store = null;
+function useStore(value) { store = value; }
+
 const NICKNAME_RE = /^[\p{L}\p{N}_-]{3,16}$/u;
-const MAX_SESSIONS_PER_USER = 20;
-const hasOwn = function (obj, key) { return Object.prototype.hasOwnProperty.call(obj, key); };
-
-function loadAccounts() {
-  try {
-    const data = JSON.parse(fs.readFileSync(ACCOUNTS_FILE, 'utf8'));
-    if (data && typeof data === 'object') {
-      if (data.users && typeof data.users === 'object') accounts.users = data.users;
-      if (data.sessions && typeof data.sessions === 'object') accounts.sessions = data.sessions;
-    }
-  } catch (e) { /* arquivo ainda não existe: começa sem contas */ }
-}
-
-function saveAccounts() {
-  try {
-    fs.mkdirSync(path.dirname(ACCOUNTS_FILE), { recursive: true });
-    const tmp = ACCOUNTS_FILE + '.tmp';
-    fs.writeFileSync(tmp, JSON.stringify(accounts, null, 2), 'utf8');
-    fs.renameSync(tmp, ACCOUNTS_FILE);
-  } catch (e) {
-    console.error('Não foi possível salvar as contas:', e.message);
-  }
-}
+const scrypt = promisify(crypto.scrypt);
 
 function nickKey(nickname) { return String(nickname == null ? '' : nickname).trim().toLowerCase(); }
 function cleanNickname(value) { return String(value == null ? '' : value).trim(); }
 function validNickname(nickname) { return NICKNAME_RE.test(nickname); }
-function hashPassword(password, salt) {
-  return crypto.scryptSync(String(password), salt, 64).toString('hex');
-}
-function publicAccount(user) {
-  return { nickname: user.nickname, createdAt: user.createdAt };
+async function hashPassword(password, salt) {
+  return (await scrypt(String(password), salt, 64)).toString('hex');
 }
 
-function createSession(key) {
+async function createSession(key) {
   const token = crypto.randomBytes(32).toString('hex');
-  accounts.sessions[token] = { nick: key, createdAt: Date.now() };
-  const mine = Object.keys(accounts.sessions).filter(function (t) { return accounts.sessions[t].nick === key; });
-  if (mine.length > MAX_SESSIONS_PER_USER) {
-    mine.sort(function (a, b) { return accounts.sessions[a].createdAt - accounts.sessions[b].createdAt; });
-    mine.slice(0, mine.length - MAX_SESSIONS_PER_USER).forEach(function (t) { delete accounts.sessions[t]; });
-  }
-  saveAccounts();
+  await store.addSession(token, key);
   return token;
 }
 
-function resolveAccount(token) {
+async function accountNicknameFromToken(token) {
   if (typeof token !== 'string' || !token || token.length > 200) return null;
-  if (!hasOwn(accounts.sessions, token)) return null;
-  const sess = accounts.sessions[token];
-  if (!sess || !hasOwn(accounts.users, sess.nick)) return null;
-  const user = accounts.users[sess.nick];
-  return { nickname: user.nickname, key: sess.nick };
-}
-
-function accountNicknameFromToken(token) {
-  const acc = resolveAccount(token);
-  return acc ? acc.nickname : null;
+  return store.getSessionNickname(token);
 }
 
 function apiJson(res, status, obj) {
@@ -125,7 +89,7 @@ function readJsonBody(req, cb) {
   req.on('error', function () { finish(new Error('req-error')); });
 }
 
-function apiRegister(res, body) {
+async function apiRegister(res, body) {
   const nickname = cleanNickname(body.nickname);
   const password = typeof body.password === 'string' ? body.password : '';
   if (!validNickname(nickname)) {
@@ -135,40 +99,42 @@ function apiRegister(res, body) {
     return apiJson(res, 400, { ok: false, code: 'senha-invalida', message: 'A senha precisa ter de 4 a 72 caracteres.' });
   }
   const key = nickKey(nickname);
-  if (hasOwn(accounts.users, key)) {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const created = await store.createUser(key, { nickname: nickname, salt: salt, hash: await hashPassword(password, salt) });
+  if (!created) {
     return apiJson(res, 409, { ok: false, code: 'apelido-em-uso', message: 'Esse apelido já está em uso. Faça login ou escolha outro.' });
   }
-  const salt = crypto.randomBytes(16).toString('hex');
-  accounts.users[key] = { nickname: nickname, salt: salt, hash: hashPassword(password, salt), createdAt: Date.now() };
-  const token = createSession(key);
+  const token = await createSession(key);
   apiJson(res, 200, { ok: true, token: token, nickname: nickname });
 }
 
-function apiLogin(res, body) {
+async function apiLogin(res, body) {
   const nickname = cleanNickname(body.nickname);
   const password = typeof body.password === 'string' ? body.password : '';
   const key = nickKey(nickname);
-  const user = key && hasOwn(accounts.users, key) ? accounts.users[key] : null;
+  const user = key ? await store.getUser(key) : null;
   if (!user || password.length > 200) {
     // gasto equivalente para não revelar pelo tempo de resposta se o apelido existe
-    hashPassword(password.slice(0, 72) || 'x', '00000000000000000000000000000000');
+    await hashPassword(password.slice(0, 72) || 'x', '00000000000000000000000000000000');
     return apiJson(res, 401, { ok: false, code: 'credenciais-invalidas', message: 'Apelido ou senha incorretos.' });
   }
-  const attempt = Buffer.from(hashPassword(password, user.salt), 'hex');
+  const attempt = Buffer.from(await hashPassword(password, user.salt), 'hex');
   const stored = Buffer.from(user.hash, 'hex');
   const ok = attempt.length === stored.length && crypto.timingSafeEqual(attempt, stored);
   if (!ok) return apiJson(res, 401, { ok: false, code: 'credenciais-invalidas', message: 'Apelido ou senha incorretos.' });
-  const token = createSession(key);
+  const token = await createSession(key);
   apiJson(res, 200, { ok: true, token: token, nickname: user.nickname });
 }
 
-function apiLogout(res, body) {
+async function apiLogout(res, body) {
   const token = typeof body.token === 'string' ? body.token : '';
-  if (token && hasOwn(accounts.sessions, token)) {
-    delete accounts.sessions[token];
-    saveAccounts();
-  }
+  if (token) await store.deleteSession(token);
   apiJson(res, 200, { ok: true });
+}
+
+function apiFailure(res, err) {
+  console.error('Falha na API de contas:', err);
+  apiJson(res, 500, { ok: false, code: 'erro-interno', message: 'Não foi possível acessar as contas agora. Tente novamente em instantes.' });
 }
 
 function handleApi(req, res, pathname) {
@@ -176,9 +142,11 @@ function handleApi(req, res, pathname) {
     if (req.method !== 'GET') return apiJson(res, 405, { ok: false, code: 'metodo-invalido', message: 'Método não permitido.' });
     const auth = String(req.headers.authorization || '');
     const token = auth.indexOf('Bearer ') === 0 ? auth.slice(7).trim() : '';
-    const acc = resolveAccount(token);
-    if (!acc) return apiJson(res, 401, { ok: false, code: 'nao-autenticado', message: 'Sessão expirada. Entre novamente.' });
-    return apiJson(res, 200, { ok: true, nickname: acc.nickname });
+    accountNicknameFromToken(token).then(function (nickname) {
+      if (!nickname) return apiJson(res, 401, { ok: false, code: 'nao-autenticado', message: 'Sessão expirada. Entre novamente.' });
+      apiJson(res, 200, { ok: true, nickname: nickname });
+    }).catch(function (e) { apiFailure(res, e); });
+    return;
   }
   if (pathname !== '/api/register' && pathname !== '/api/login' && pathname !== '/api/logout') {
     return apiJson(res, 404, { ok: false, code: 'nao-encontrado', message: 'Rota não encontrada.' });
@@ -189,10 +157,8 @@ function handleApi(req, res, pathname) {
       return apiJson(res, err.message === 'too-large' ? 413 : 400, { ok: false, code: 'requisicao-invalida', message: 'Não foi possível ler os dados enviados.' });
     }
     if (!body || typeof body !== 'object' || Array.isArray(body)) body = {};
-    if (pathname === '/api/register') return apiRegister(res, body);
-    if (pathname === '/api/login') return apiLogin(res, body);
-    if (pathname === '/api/logout') return apiLogout(res, body);
-    return apiJson(res, 404, { ok: false, code: 'nao-encontrado', message: 'Rota não encontrada.' });
+    const action = pathname === '/api/register' ? apiRegister : pathname === '/api/login' ? apiLogin : apiLogout;
+    action(res, body).catch(function (e) { apiFailure(res, e); });
   });
 }
 
@@ -266,6 +232,8 @@ class WSConn {
     this.alive = true;
     this.roomCode = null;
     this.colorKey = null;
+    this.idleSince = Date.now(); // desde quando está fora de qualquer sala
+    this.queue = Promise.resolve(); // mensagens são tratadas uma a uma, na ordem de chegada
   }
 
   sendFrame(opcode, payload) {
@@ -560,27 +528,71 @@ function settleAndCheckTimeout(room, now) {
   return false;
 }
 
+// ------------------------------------------------------------------ troca de instância
+// Ao trocar de instância, as salas vão para o armazenamento e cada jogador as traz de
+// volta ao reconectar. Conexões não são serializáveis: todos voltam como desconectados.
+let suspended = false;
+const restoring = new Map();
+
+function roomToJSON(room) {
+  const now = Date.now();
+  const players = {};
+  ['w', 'b'].forEach(function (key) {
+    const p = room.players[key];
+    players[key] = p && Object.assign({}, p, { socket: null, connected: false, disconnectedAt: p.disconnectedAt || now });
+  });
+  return Object.assign({}, room, { players: players });
+}
+
+function restoreRoom(code) {
+  if (code.length !== 5) return Promise.resolve(null);
+  // os dois jogadores podem reconectar juntos: a busca no armazenamento é uma só
+  if (!restoring.has(code)) {
+    restoring.set(code, store.takeRoom(code).then(function (room) {
+      if (!room) return null;
+      room.lastActivity = Date.now();
+      rooms.set(code, room);
+      return room;
+    }).finally(function () { restoring.delete(code); }));
+  }
+  return restoring.get(code);
+}
+
+async function suspend() {
+  suspended = true;
+  try {
+    await store.saveRooms(Array.from(rooms.values(), roomToJSON));
+  } catch (e) {
+    console.error('Não foi possível guardar as salas:', e);
+  }
+  for (const conn of clients) conn.close(1012, 'Servidor reiniciando');
+}
+
 // ------------------------------------------------------------------ mensagens
 function onMessage(conn, text) {
   let msg;
   try { msg = JSON.parse(text); } catch (e) { return; }
   if (!msg || typeof msg.type !== 'string') return;
-  try {
-    switch (msg.type) {
-      case 'create': return handleCreate(conn, msg);
-      case 'join': return handleJoin(conn, msg);
-      case 'move': return handleMove(conn, msg);
-      case 'resign': return handleResign(conn);
-      case 'offer-draw': return handleOfferDraw(conn);
-      case 'draw-response': return handleDrawResponse(conn, msg);
-      case 'rematch': return handleRematch(conn);
-      case 'claim': return handleClaim(conn);
-      case 'leave': return handleLeave(conn);
-      case 'ping': conn.sendJSON({ type: 'pong', now: Date.now() }); return;
-      default: return;
-    }
-  } catch (err) {
+  conn.queue = conn.queue.then(function () { return dispatch(conn, msg); }).catch(function (err) {
+    console.error('Falha ao processar "' + msg.type + '":', err);
     sendError(conn, 'erro-interno', 'Não foi possível processar a ação.');
+  });
+}
+
+function dispatch(conn, msg) {
+  if (suspended) return;
+  switch (msg.type) {
+    case 'create': return handleCreate(conn, msg);
+    case 'join': return handleJoin(conn, msg);
+    case 'move': return handleMove(conn, msg);
+    case 'resign': return handleResign(conn);
+    case 'offer-draw': return handleOfferDraw(conn);
+    case 'draw-response': return handleDrawResponse(conn, msg);
+    case 'rematch': return handleRematch(conn);
+    case 'claim': return handleClaim(conn);
+    case 'leave': return handleLeave(conn);
+    case 'ping': conn.sendJSON({ type: 'pong', now: Date.now() }); return;
+    default: return;
   }
 }
 
@@ -590,6 +602,7 @@ function leaveCurrentRoom(conn, silent) {
   const key = conn.colorKey;
   conn.roomCode = null;
   conn.colorKey = null;
+  conn.idleSince = Date.now();
   if (!room) return;
   const player = room.players[key];
   if (player && player.socket === conn) {
@@ -608,10 +621,11 @@ function handleSocketGone(conn) {
   leaveCurrentRoom(conn, false);
 }
 
-function handleCreate(conn, msg) {
+async function handleCreate(conn, msg) {
+  const account = await accountNicknameFromToken(msg.authToken);
+  if (conn.closed || suspended) return; // caiu enquanto a conta era consultada
   if (conn.roomCode) leaveCurrentRoom(conn, false);
   const timeControl = normalizeTimeControl(msg.timeControl);
-  const account = accountNicknameFromToken(msg.authToken);
   const code = makeCode();
   const room = {
     code: code,
@@ -680,13 +694,14 @@ function resumePlayer(conn, room, key, now) {
   broadcastPresence(room);
 }
 
-function handleJoin(conn, msg) {
+async function handleJoin(conn, msg) {
   const code = normalizeCode(msg.code);
-  const room = rooms.get(code);
+  const account = await accountNicknameFromToken(msg.authToken);
+  const room = rooms.get(code) || await restoreRoom(code);
+  if (conn.closed || suspended) return; // caiu durante as consultas
   if (!room) return sendError(conn, 'sala-nao-encontrada', 'Sala não encontrada. Confira o código ou crie uma nova sala.');
   const now = Date.now();
   const token = typeof msg.token === 'string' ? msg.token : null;
-  const account = accountNicknameFromToken(msg.authToken);
 
   // reconexão de jogador já participante pelo token da sala
   const existingKey = findPlayerKeyByToken(room, token);
@@ -884,6 +899,8 @@ setInterval(function () {
 setInterval(function () {
   for (const conn of clients) {
     if (!conn.alive) { handleSocketGone(conn); conn.terminate(); continue; }
+    // quem não está em sala não precisa de conexão aberta; o cliente reconecta ao criar ou entrar
+    if (!conn.roomCode && Date.now() - conn.idleSince > IDLE_CONN_MS) { conn.close(1000, 'Inativo'); continue; }
     conn.alive = false;
     conn.ping();
   }
@@ -895,11 +912,16 @@ function shutdown() {
   server.close(function () { process.exit(0); });
   setTimeout(function () { process.exit(0); }, 800);
 }
-process.on('SIGINT', shutdown);
-process.on('SIGTERM', shutdown);
 
-loadAccounts();
+if (require.main === module) {
+  useStore(createFileStore(process.env.ACCOUNTS_FILE
+    ? path.resolve(process.env.ACCOUNTS_FILE)
+    : path.join(ROOT, 'data', 'accounts.json')));
+  process.on('SIGINT', shutdown);
+  process.on('SIGTERM', shutdown);
+  server.listen(PORT, HOST, function () {
+    console.log('Damas Brasil rodando em http://localhost:' + PORT);
+  });
+}
 
-server.listen(PORT, HOST, function () {
-  console.log('Damas Brasil rodando em http://localhost:' + PORT);
-});
+module.exports = { server: server, useStore: useStore, suspend: suspend };
